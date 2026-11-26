@@ -7,8 +7,8 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 
-            // These functions are ignored because they are not marked as `pub`: `album_facet`, `build_schema`, `collect_search_results`, `compute_fragment_range`, `paths_query`, `preprocess_exists_query_syntax`, `read_document`, `read_documents`, `regex_escape`, `register_custom_tokenizers`, `resolve_tokenizer_name`, `sort_key`, `text_fields`, `to_tantivy_doc`, `top_addresses`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `TantivyApi`
+            // These functions are ignored because they are not marked as `pub`: `after_query`, `album_facet`, `build_schema`, `collect_search_results`, `compute_fragment_range`, `key_after`, `key_equal`, `key_term`, `key_values`, `missing`, `paths_query`, `preprocess_exists_query_syntax`, `read_document`, `read_documents`, `regex_escape`, `register_custom_tokenizers`, `resolve_tokenizer_name`, `sort_key`, `sort_keys`, `text_fields`, `to_tantivy_doc`, `top_addresses`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `KeyValue`, `SortKey`, `TantivyApi`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 
@@ -82,9 +82,14 @@ Future<void>  addDocumentNoCommit({required Document doc }) => RustLib.instance.
 /// [DELETE] Removes the track at `path` without committing.
 Future<void>  deleteDocumentNoCommit({required String path }) => RustLib.instance.api.crateApiTantivyApiDeleteDocumentNoCommit(path: path);
 
-/// [READ] A page of tracks ordered by `sort`, A→Z / smallest first, or the
-/// reverse when `descending`. With `paths`, only the tracks at those paths.
-Future<List<Document>>  listDocuments({required BigInt offset , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths }) => RustLib.instance.api.crateApiTantivyApiListDocuments(offset: offset, limit: limit, sort: sort, descending: descending, paths: paths);
+/// [READ] Up to `limit` tracks ordered by `sort`, A→Z / smallest first, or
+/// the reverse when `descending`. Ties are ordered by title (by artist for
+/// [SortOrder::Title]), then by path, A→Z.
+///
+/// Pages by cursor: `after_path` is the last track of the previous page
+/// (none for the first page), so every page costs about the same. With
+/// `paths`, only the tracks at those paths.
+Future<List<Document>>  listDocuments({String? afterPath , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths }) => RustLib.instance.api.crateApiTantivyApiListDocuments(afterPath: afterPath, limit: limit, sort: sort, descending: descending, paths: paths);
 
 /// [READ] Number of tracks, or of tracks at `paths`.
 Future<BigInt>  countDocuments({List<String>? paths }) => RustLib.instance.api.crateApiTantivyApiCountDocuments(paths: paths);
@@ -346,8 +351,7 @@ final List<TextRange>? highlightedRanges;
 
             }
 
-/// Order of [list_documents]. Ties are ordered by title (by artist for
-/// [SortOrder::Title]), A→Z.
+/// Order of [list_documents].
 enum SortOrder {
                     /// By `title_sort`.
 title,

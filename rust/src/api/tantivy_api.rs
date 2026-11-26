@@ -1,13 +1,14 @@
 use anyhow::{anyhow, Result};
 use once_cell::sync::Lazy;
 use std::collections::{BTreeMap, HashSet};
+use std::ops::Bound;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tantivy::collector::sort_key::{SortByStaticFastValue, SortByString};
 use tantivy::collector::{Count, FacetCollector, TopDocs};
 use tantivy::query::{
-    AllQuery, BooleanQuery, BoostQuery, ExistsQuery, FuzzyTermQuery, MoreLikeThisQuery, Occur,
-    Query, QueryParser, RegexPhraseQuery, RegexQuery, TermQuery, TermSetQuery,
+    AllQuery, BooleanQuery, BoostQuery, EmptyQuery, ExistsQuery, FuzzyTermQuery, MoreLikeThisQuery,
+    Occur, Query, QueryParser, RangeQuery, RegexPhraseQuery, RegexQuery, TermQuery, TermSetQuery,
 };
 use tantivy::schema::*;
 use tantivy::snippet::{Snippet, SnippetGenerator};
@@ -85,8 +86,7 @@ pub struct AlbumInfo {
     pub track_count: u64,
 }
 
-/// Order of [list_documents]. Ties are ordered by title (by artist for
-/// [SortOrder::Title]), A→Z.
+/// Order of [list_documents].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortOrder {
     /// By `title_sort`.
@@ -1399,10 +1399,160 @@ fn top_addresses<K>(
         .collect())
 }
 
-/// [READ] A page of tracks ordered by `sort`, A→Z / smallest first, or the
-/// reverse when `descending`. With `paths`, only the tracks at those paths.
+/// One fast field of a [SortOrder]'s ordering. A track without a value
+/// comes after the others, in both directions.
+struct SortKey {
+    field: Field,
+    name: &'static str,
+    is_text: bool,
+    order: Order,
+}
+
+/// The value of a [SortKey] for one track.
+enum KeyValue {
+    Text(Option<String>),
+    Number(Option<u64>),
+}
+
+/// The fields `sort` orders by, ending with `path` so the order is total.
+fn sort_keys(api: &TantivyApi, sort: SortOrder, order: Order) -> Vec<SortKey> {
+    let text = |field, name, order| SortKey {
+        field,
+        name,
+        is_text: true,
+        order,
+    };
+    let number = |field, name| SortKey {
+        field,
+        name,
+        is_text: false,
+        order,
+    };
+    let path = text(api.path_field, "path", Order::Asc);
+    match sort {
+        SortOrder::Title => vec![
+            text(api.title_sort_field, "title_sort", order),
+            text(api.artist_sort_field, "artist_sort", Order::Asc),
+            path,
+        ],
+        SortOrder::Artist => vec![
+            text(api.artist_sort_field, "artist_sort", order),
+            text(api.title_sort_field, "title_sort", Order::Asc),
+            path,
+        ],
+        SortOrder::DateAdded => vec![number(api.added_at_field, "added_at"), path],
+        SortOrder::Duration => vec![number(api.duration_ms_field, "duration_ms"), path],
+    }
+}
+
+/// The [SortKey] values of the track at `path`.
+fn key_values(
+    searcher: &Searcher,
+    api: &TantivyApi,
+    keys: &[SortKey],
+    path: &str,
+) -> Result<Vec<KeyValue>> {
+    let query = TermQuery::new(
+        Term::from_field_text(api.path_field, path),
+        IndexRecordOption::Basic,
+    );
+    let (_, address) = searcher
+        .search(&query, &TopDocs::with_limit(1).order_by_score())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no track at {path}"))?;
+    let fast = searcher.segment_reader(address.segment_ord).fast_fields();
+    keys.iter()
+        .map(|key| {
+            Ok(if key.is_text {
+                let mut value = None;
+                if let Some(column) = fast.str(key.name)? {
+                    if let Some(ord) = column.term_ords(address.doc_id).next() {
+                        let mut buffer = String::new();
+                        column.ord_to_str(ord, &mut buffer)?;
+                        value = Some(buffer);
+                    }
+                }
+                KeyValue::Text(value)
+            } else {
+                KeyValue::Number(fast.u64(key.name)?.first(address.doc_id))
+            })
+        })
+        .collect()
+}
+
+fn key_term(key: &SortKey, value: &KeyValue) -> Option<Term> {
+    match value {
+        KeyValue::Text(Some(text)) => Some(Term::from_field_text(key.field, text)),
+        KeyValue::Number(Some(number)) => Some(Term::from_field_u64(key.field, *number)),
+        _ => None,
+    }
+}
+
+/// Tracks without a value for `key`.
+fn missing(key: &SortKey) -> Box<dyn Query> {
+    Box::new(BooleanQuery::new(vec![
+        (Occur::Must, Box::new(AllQuery) as Box<dyn Query>),
+        (
+            Occur::MustNot,
+            Box::new(ExistsQuery::new(key.name.into(), false)),
+        ),
+    ]))
+}
+
+/// Tracks with the same value for `key`.
+fn key_equal(key: &SortKey, value: &KeyValue) -> Box<dyn Query> {
+    match key_term(key, value) {
+        Some(term) => Box::new(RangeQuery::new(
+            Bound::Included(term.clone()),
+            Bound::Included(term),
+        )),
+        None => missing(key),
+    }
+}
+
+/// Tracks whose value for `key` comes after `value`.
+fn key_after(key: &SortKey, value: &KeyValue) -> Box<dyn Query> {
+    let Some(term) = key_term(key, value) else {
+        return Box::new(EmptyQuery); // missing values come last
+    };
+    let range = match key.order {
+        Order::Asc => RangeQuery::new(Bound::Excluded(term), Bound::Unbounded),
+        Order::Desc => RangeQuery::new(Bound::Unbounded, Bound::Excluded(term)),
+    };
+    Box::new(BooleanQuery::new(vec![
+        (Occur::Should, Box::new(range) as Box<dyn Query>),
+        (Occur::Should, missing(key)),
+    ]))
+}
+
+/// Tracks after `values` in the order of `keys`: after on the first key,
+/// or equal on it and after on the rest.
+fn after_query(keys: &[SortKey], values: &[KeyValue]) -> Box<dyn Query> {
+    let (key, rest) = keys.split_first().expect("sort keys end with path");
+    let after = key_after(key, &values[0]);
+    if rest.is_empty() {
+        return after;
+    }
+    let tie = BooleanQuery::new(vec![
+        (Occur::Must, key_equal(key, &values[0])),
+        (Occur::Must, after_query(rest, &values[1..])),
+    ]);
+    Box::new(BooleanQuery::new(vec![
+        (Occur::Should, after),
+        (Occur::Should, Box::new(tie) as Box<dyn Query>),
+    ]))
+}
+
+/// [READ] Up to `limit` tracks ordered by `sort`, A→Z / smallest first, or
+/// the reverse when `descending`. Ties are ordered by title (by artist for
+/// [SortOrder::Title]), then by path, A→Z.
+///
+/// Pages by cursor: `after_path` is the last track of the previous page
+/// (none for the first page), so every page costs about the same. With
+/// `paths`, only the tracks at those paths.
 pub fn list_documents(
-    offset: usize,
+    after_path: Option<String>,
     limit: usize,
     sort: SortOrder,
     descending: bool,
@@ -1418,37 +1568,32 @@ pub fn list_documents(
 
     api.reader.reload()?;
     let searcher = api.reader.searcher();
-    let query = paths_query(api, paths);
     let order = if descending { Order::Desc } else { Order::Asc };
-    let by_string = |field: &str, order: Order| (SortByString::for_field(field), order);
-    let by_u64 = |field: &str| (SortByStaticFastValue::<u64>::for_field(field), order);
-    let docs = TopDocs::with_limit(limit).and_offset(offset);
+    let keys = sort_keys(api, sort, order);
+    let mut clauses = vec![(Occur::Must, paths_query(api, paths))];
+    if let Some(path) = after_path {
+        let values = key_values(&searcher, api, &keys, &path)?;
+        clauses.push((Occur::Must, after_query(&keys, &values)));
+    }
+    let query = BooleanQuery::new(clauses);
+
+    let by_string = |key: &SortKey| (SortByString::for_field(key.name), key.order);
+    let by_u64 = |key: &SortKey| (SortByStaticFastValue::<u64>::for_field(key.name), key.order);
+    let docs = TopDocs::with_limit(limit);
     let addresses = match sort {
-        SortOrder::Title => top_addresses(
+        SortOrder::Title | SortOrder::Artist => top_addresses(
             &searcher,
             &query,
             docs.order_by((
-                by_string("title_sort", order),
-                by_string("artist_sort", Order::Asc),
+                by_string(&keys[0]),
+                by_string(&keys[1]),
+                by_string(&keys[2]),
             )),
         )?,
-        SortOrder::Artist => top_addresses(
+        SortOrder::DateAdded | SortOrder::Duration => top_addresses(
             &searcher,
             &query,
-            docs.order_by((
-                by_string("artist_sort", order),
-                by_string("title_sort", Order::Asc),
-            )),
-        )?,
-        SortOrder::DateAdded => top_addresses(
-            &searcher,
-            &query,
-            docs.order_by((by_u64("added_at"), by_string("title_sort", Order::Asc))),
-        )?,
-        SortOrder::Duration => top_addresses(
-            &searcher,
-            &query,
-            docs.order_by((by_u64("duration_ms"), by_string("title_sort", Order::Asc))),
+            docs.order_by((by_u64(&keys[0]), by_string(&keys[1]))),
         )?,
     };
     read_documents(&searcher, api, addresses)
@@ -1780,14 +1925,15 @@ mod tests {
         assert_eq!(paths(&by_paths), ["/m/d.mp3", "/m/a.mp3"]);
 
         // Ordering by title_sort (case-insensitive) with offset/limit.
-        let page = list_documents(0, 10, SortOrder::Title, false, None).unwrap();
+        let page = list_documents(None, 10, SortOrder::Title, false, None).unwrap();
         assert_eq!(
             paths(&page),
             ["/m/a.mp3", "/m/b.mp3", "/m/c.mp3", "/m/d.mp3", "/m/e.mp3"]
         );
-        let page = list_documents(1, 2, SortOrder::Title, false, None).unwrap();
+        let page =
+            list_documents(Some("/m/a.mp3".into()), 2, SortOrder::Title, false, None).unwrap();
         assert_eq!(paths(&page), ["/m/b.mp3", "/m/c.mp3"]);
-        let by_artist = list_documents(0, 1, SortOrder::Artist, false, None).unwrap();
+        let by_artist = list_documents(None, 1, SortOrder::Artist, false, None).unwrap();
         assert_eq!(paths(&by_artist), ["/m/b.mp3"]);
 
         // Query parser over title/artist/album, with snippets.
@@ -1917,7 +2063,7 @@ mod tests {
         add_documents_batch(docs[2..].to_vec()).unwrap();
 
         let list = |sort, descending, filter| {
-            let page = list_documents(0, 10, sort, descending, filter).unwrap();
+            let page = list_documents(None, 10, sort, descending, filter).unwrap();
             paths(&page)
                 .iter()
                 .map(|p| p.to_string())
@@ -1956,7 +2102,14 @@ mod tests {
             list(SortOrder::Title, false, favourites.clone()),
             ["/m/a.mp3", "/m/e.mp3"]
         );
-        let page = list_documents(1, 5, SortOrder::Title, false, favourites.clone()).unwrap();
+        let page = list_documents(
+            Some("/m/a.mp3".into()),
+            5,
+            SortOrder::Title,
+            false,
+            favourites.clone(),
+        )
+        .unwrap();
         assert_eq!(paths(&page), ["/m/e.mp3"]);
         assert_eq!(count_documents(favourites).unwrap(), 2);
         assert_eq!(count_documents(Some(vec![])).unwrap(), 0);
@@ -1965,6 +2118,64 @@ mod tests {
         // Round-trips through the fast field.
         let c = get_document_by_path("/m/c.mp3".into()).unwrap().unwrap();
         assert_eq!(c.added_at, 3);
+        close_tantivy().unwrap();
+    }
+
+    #[test]
+    fn pages_continue_after_the_cursor() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        init_tantivy(dir.path().to_str().unwrap().into(), None).unwrap();
+        // Many ties, a missing duration and an empty title, over segments.
+        let docs: Vec<Document> = (0..23u64)
+            .map(|i| {
+                let mut doc = track(
+                    &format!("/m/{i:02}.mp3"),
+                    if i == 7 {
+                        ""
+                    } else {
+                        ["Same", "Other", "Third"][(i % 3) as usize]
+                    },
+                    ["Queen", "Abba"][(i % 2) as usize],
+                    None,
+                );
+                doc.artwork_base64 = None;
+                doc.added_at = i % 4;
+                doc.duration_ms = if i % 5 == 0 { None } else { Some(i % 3) };
+                doc
+            })
+            .collect();
+        for chunk in docs.chunks(6) {
+            add_documents_batch(chunk.to_vec()).unwrap();
+        }
+
+        for sort in [
+            SortOrder::Title,
+            SortOrder::Artist,
+            SortOrder::DateAdded,
+            SortOrder::Duration,
+        ] {
+            for descending in [false, true] {
+                let all = list_documents(None, 100, sort, descending, None).unwrap();
+                assert_eq!(all.len(), 23);
+                let mut paged = Vec::new();
+                let mut after = None;
+                loop {
+                    let page = list_documents(after, 4, sort, descending, None).unwrap();
+                    if page.is_empty() {
+                        break;
+                    }
+                    after = page.last().map(|d| d.path.clone());
+                    paged.extend(page);
+                }
+                assert_eq!(
+                    paths(&paged),
+                    paths(&all),
+                    "{sort:?} descending={descending}"
+                );
+            }
+        }
+        assert!(list_documents(Some("/missing".into()), 4, SortOrder::Title, false, None).is_err());
         close_tantivy().unwrap();
     }
 

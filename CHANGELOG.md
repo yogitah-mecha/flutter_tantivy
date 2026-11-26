@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `initTantivy` replaces an index from an older schema (a field missing) with an empty one; the caller's next scan fills it.
 
 ### Added
-- `listDocuments` (paged; `SortOrder` `title`, `artist`, `dateAdded` (`added_at`) or `duration`, ties by title; `descending`; optional `paths` filter), `countDocuments` (optionally of `paths`), `getDocumentsByPaths`, `getScanStates` (path/mtime/size/last_scanned_at from fast fields), `listAlbums` / `listAlbumDocuments` (`album_key` facet), `searchDocumentsPrefix` (search as you type with typo fallback).
+- `listDocuments` (cursor paging with `afterPath`, so deep pages cost the same as the first; `SortOrder` `title`, `artist`, `dateAdded` (`added_at`) or `duration`, ties by title/artist then path; `descending`; optional `paths` filter), `countDocuments` (optionally of `paths`), `getDocumentsByPaths`, `getScanStates` (path/mtime/size/last_scanned_at from fast fields), `listAlbums` / `listAlbumDocuments` (`album_key` facet), `searchDocumentsPrefix` (search as you type with typo fallback).
 - flutter-elinux support (`elinux` platform, `elinux-x64` / `elinux-arm64` cargokit targets).
 
 ## [2026.10.17] - 2026-10-17

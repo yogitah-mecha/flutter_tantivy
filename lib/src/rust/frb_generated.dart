@@ -122,7 +122,7 @@ Future<List<Document>> crateApiTantivyApiListAlbumDocuments({required String art
 
 Future<List<AlbumInfo>> crateApiTantivyApiListAlbums();
 
-Future<List<Document>> crateApiTantivyApiListDocuments({required BigInt offset , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths });
+Future<List<Document>> crateApiTantivyApiListDocuments({String? afterPath , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths });
 
 List<String> crateApiTantivyApiListIndexSegmentFiles();
 
@@ -660,10 +660,10 @@ sse_encode_String(album, serializer);
         );
         
 
-@override Future<List<Document>> crateApiTantivyApiListDocuments({required BigInt offset , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths })  { return handler.executeNormal(NormalTask(
+@override Future<List<Document>> crateApiTantivyApiListDocuments({String? afterPath , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths })  { return handler.executeNormal(NormalTask(
             callFfi: (port_) {
               
-            final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_usize(offset, serializer);
+            final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_opt_String(afterPath, serializer);
 sse_encode_usize(limit, serializer);
 sse_encode_sort_order(sort, serializer);
 sse_encode_bool(descending, serializer);
@@ -678,14 +678,14 @@ sse_encode_opt_list_String(paths, serializer);
         )
         ,
             constMeta: kCrateApiTantivyApiListDocumentsConstMeta,
-            argValues: [offset, limit, sort, descending, paths],
+            argValues: [afterPath, limit, sort, descending, paths],
             apiImpl: this,
         )); }
 
 
         TaskConstMeta get kCrateApiTantivyApiListDocumentsConstMeta => const TaskConstMeta(
             debugName: "list_documents",
-            argNames: ["offset", "limit", "sort", "descending", "paths"],
+            argNames: ["afterPath", "limit", "sort", "descending", "paths"],
         );
         
 

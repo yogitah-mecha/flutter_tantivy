@@ -743,7 +743,7 @@ fn wire__crate__api__tantivy_api__list_documents_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_offset = <usize>::sse_decode(&mut deserializer);
+            let api_after_path = <Option<String>>::sse_decode(&mut deserializer);
             let api_limit = <usize>::sse_decode(&mut deserializer);
             let api_sort = <crate::api::tantivy_api::SortOrder>::sse_decode(&mut deserializer);
             let api_descending = <bool>::sse_decode(&mut deserializer);
@@ -753,7 +753,7 @@ fn wire__crate__api__tantivy_api__list_documents_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::tantivy_api::list_documents(
-                            api_offset,
+                            api_after_path,
                             api_limit,
                             api_sort,
                             api_descending,
