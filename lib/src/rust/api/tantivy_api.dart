@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 
-            // These functions are ignored because they are not marked as `pub`: `album_facet`, `build_schema`, `collect_search_results`, `compute_fragment_range`, `preprocess_exists_query_syntax`, `read_document`, `read_documents`, `regex_escape`, `register_custom_tokenizers`, `resolve_tokenizer_name`, `sort_key`, `text_fields`, `to_tantivy_doc`
+            // These functions are ignored because they are not marked as `pub`: `album_facet`, `build_schema`, `collect_search_results`, `compute_fragment_range`, `paths_query`, `preprocess_exists_query_syntax`, `read_document`, `read_documents`, `regex_escape`, `register_custom_tokenizers`, `resolve_tokenizer_name`, `sort_key`, `text_fields`, `to_tantivy_doc`, `top_addresses`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `TantivyApi`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -82,8 +82,12 @@ Future<void>  addDocumentNoCommit({required Document doc }) => RustLib.instance.
 /// [DELETE] Removes the track at `path` without committing.
 Future<void>  deleteDocumentNoCommit({required String path }) => RustLib.instance.api.crateApiTantivyApiDeleteDocumentNoCommit(path: path);
 
-/// [READ] A page of tracks ordered by `title_sort` or `artist_sort` (A→Z).
-Future<List<Document>>  listDocuments({required BigInt offset , required BigInt limit , required SortOrder sort }) => RustLib.instance.api.crateApiTantivyApiListDocuments(offset: offset, limit: limit, sort: sort);
+/// [READ] A page of tracks ordered by `sort`, A→Z / smallest first, or the
+/// reverse when `descending`. With `paths`, only the tracks at those paths.
+Future<List<Document>>  listDocuments({required BigInt offset , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths }) => RustLib.instance.api.crateApiTantivyApiListDocuments(offset: offset, limit: limit, sort: sort, descending: descending, paths: paths);
+
+/// [READ] Number of tracks, or of tracks at `paths`.
+Future<BigInt>  countDocuments({List<String>? paths }) => RustLib.instance.api.crateApiTantivyApiCountDocuments(paths: paths);
 
 /// [READ] The tracks at `paths`, in the same order. Unknown paths are skipped.
 Future<List<Document>>  getDocumentsByPaths({required List<String> paths }) => RustLib.instance.api.crateApiTantivyApiGetDocumentsByPaths(paths: paths);
@@ -149,6 +153,7 @@ final BigInt trackCount;
 /// | `size`            | `U64 | FAST`             | change detection (file size, bytes) |
 /// | `artwork_base64`  | `STORED`                 | cover art, base64 (not indexed)     |
 /// | `last_scanned_at` | `U64 | FAST`             | last scan time (ms since epoch)     |
+/// | `added_at`        | `U64 | FAST`             | when added to the library (ms)      |
 ///
 /// `title_sort`, `artist_sort` and `album_key` are derived from the other
 /// fields when the document is written.
@@ -170,15 +175,18 @@ final BigInt size;
 final String? artworkBase64;
 /// When the file was last scanned (milliseconds since the Unix epoch).
 final BigInt lastScannedAt;
+/// When the track was added to the library (milliseconds since the Unix
+/// epoch). Callers keep it across rescans.
+final BigInt addedAt;
 
-                const Document({required this.path ,required this.uid ,required this.title ,required this.artist ,this.album ,this.durationMs ,required this.mtime ,required this.size ,this.artworkBase64 ,required this.lastScannedAt ,});
+                const Document({required this.path ,required this.uid ,required this.title ,required this.artist ,this.album ,this.durationMs ,required this.mtime ,required this.size ,this.artworkBase64 ,required this.lastScannedAt ,required this.addedAt ,});
 
 
 
 
 
         @override
-        int get hashCode => path.hashCode^uid.hashCode^title.hashCode^artist.hashCode^album.hashCode^durationMs.hashCode^mtime.hashCode^size.hashCode^artworkBase64.hashCode^lastScannedAt.hashCode;
+        int get hashCode => path.hashCode^uid.hashCode^title.hashCode^artist.hashCode^album.hashCode^durationMs.hashCode^mtime.hashCode^size.hashCode^artworkBase64.hashCode^lastScannedAt.hashCode^addedAt.hashCode;
 
 
 
@@ -187,7 +195,7 @@ final BigInt lastScannedAt;
             identical(this, other) ||
             other is Document &&
                 runtimeType == other.runtimeType
-                && path == other.path&& uid == other.uid&& title == other.title&& artist == other.artist&& album == other.album&& durationMs == other.durationMs&& mtime == other.mtime&& size == other.size&& artworkBase64 == other.artworkBase64&& lastScannedAt == other.lastScannedAt;
+                && path == other.path&& uid == other.uid&& title == other.title&& artist == other.artist&& album == other.album&& durationMs == other.durationMs&& mtime == other.mtime&& size == other.size&& artworkBase64 == other.artworkBase64&& lastScannedAt == other.lastScannedAt&& addedAt == other.addedAt;
 
             }
 
@@ -338,12 +346,17 @@ final List<TextRange>? highlightedRanges;
 
             }
 
-/// Order of [list_documents].
+/// Order of [list_documents]. Ties are ordered by title (by artist for
+/// [SortOrder::Title]), A→Z.
 enum SortOrder {
-                    /// By `title_sort`, A→Z.
+                    /// By `title_sort`.
 title,
-/// By `artist_sort`, A→Z.
+/// By `artist_sort`.
 artist,
+/// By `added_at`.
+dateAdded,
+/// By `duration_ms`. Tracks without a duration come last.
+duration,
                     ;
                     
                 }

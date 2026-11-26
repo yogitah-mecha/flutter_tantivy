@@ -3,10 +3,11 @@ use once_cell::sync::Lazy;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use tantivy::collector::sort_key::{SortByStaticFastValue, SortByString};
 use tantivy::collector::{Count, FacetCollector, TopDocs};
 use tantivy::query::{
     AllQuery, BooleanQuery, BoostQuery, ExistsQuery, FuzzyTermQuery, MoreLikeThisQuery, Occur,
-    Query, QueryParser, RegexPhraseQuery, RegexQuery, TermQuery,
+    Query, QueryParser, RegexPhraseQuery, RegexQuery, TermQuery, TermSetQuery,
 };
 use tantivy::schema::*;
 use tantivy::snippet::{Snippet, SnippetGenerator};
@@ -38,6 +39,7 @@ use tantivy::{
 /// | `size`            | `U64 | FAST`             | change detection (file size, bytes) |
 /// | `artwork_base64`  | `STORED`                 | cover art, base64 (not indexed)     |
 /// | `last_scanned_at` | `U64 | FAST`             | last scan time (ms since epoch)     |
+/// | `added_at`        | `U64 | FAST`             | when added to the library (ms)      |
 ///
 /// `title_sort`, `artist_sort` and `album_key` are derived from the other
 /// fields when the document is written.
@@ -60,6 +62,9 @@ pub struct Document {
     pub artwork_base64: Option<String>,
     /// When the file was last scanned (milliseconds since the Unix epoch).
     pub last_scanned_at: u64,
+    /// When the track was added to the library (milliseconds since the Unix
+    /// epoch). Callers keep it across rescans.
+    pub added_at: u64,
 }
 
 /// `path`, `mtime`, `size` and `last_scanned_at` of an indexed track, read
@@ -80,13 +85,18 @@ pub struct AlbumInfo {
     pub track_count: u64,
 }
 
-/// Order of [list_documents].
+/// Order of [list_documents]. Ties are ordered by title (by artist for
+/// [SortOrder::Title]), A→Z.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortOrder {
-    /// By `title_sort`, A→Z.
+    /// By `title_sort`.
     Title,
-    /// By `artist_sort`, A→Z.
+    /// By `artist_sort`.
     Artist,
+    /// By `added_at`.
+    DateAdded,
+    /// By `duration_ms`. Tracks without a duration come last.
+    Duration,
 }
 
 /// 텍스트 내 바이트 오프셋 범위 구조체 (하이라이트 구간 및 스니펫 프래그먼트 범위)
@@ -170,6 +180,7 @@ struct TantivyApi {
     size_field: Field,
     artwork_base64_field: Field,
     last_scanned_at_field: Field,
+    added_at_field: Field,
 }
 
 impl TantivyApi {
@@ -203,6 +214,7 @@ fn build_schema(tokenizer_name: &str) -> Schema {
     b.add_u64_field("size", FAST);
     b.add_text_field("artwork_base64", STORED);
     b.add_u64_field("last_scanned_at", FAST);
+    b.add_u64_field("added_at", FAST);
     b.build()
 }
 
@@ -241,11 +253,12 @@ fn to_tantivy_doc(api: &TantivyApi, doc: &Document) -> TantivyDocument {
         d.add_text(api.artwork_base64_field, artwork);
     }
     d.add_u64(api.last_scanned_at_field, doc.last_scanned_at);
+    d.add_u64(api.added_at_field, doc.added_at);
     d
 }
 
 /// Reads a [Document] back: stored fields from the doc store, `mtime`,
-/// `size` and `last_scanned_at` from their fast-field columns.
+/// `size`, `last_scanned_at` and `added_at` from their fast-field columns.
 fn read_document(
     searcher: &Searcher,
     api: &TantivyApi,
@@ -275,6 +288,7 @@ fn read_document(
         size: fast_u64("size")?,
         artwork_base64: text(api.artwork_base64_field),
         last_scanned_at: fast_u64("last_scanned_at")?,
+        added_at: fast_u64("added_at")?,
     })
 }
 
@@ -531,24 +545,35 @@ pub fn init_tantivy(dir_path: String, tokenizer_type: Option<String>) -> Result<
 
     let (tokenizer_name, _) = resolve_tokenizer_name(&t_type);
 
-    let (index, schema) = if index_dir.join("meta.json").exists() {
-        let index = Index::open_in_dir(&index_dir)?;
-        let schema = index.schema();
-        (index, schema)
+    // The index only mirrors files on disk: one from an older schema (a
+    // field missing) is replaced by an empty one, which the caller's next
+    // scan fills.
+    let expected = build_schema(tokenizer_name);
+    let meta = index_dir.join("meta.json");
+    let mut rebuilt = false;
+    if meta.exists() {
+        let schema = Index::open_in_dir(&index_dir)?.schema();
+        if expected
+            .fields()
+            .any(|(_, entry)| schema.get_field(entry.name()).is_err())
+        {
+            std::fs::remove_file(&meta)?;
+            rebuilt = true;
+        }
+    }
+    let index = if meta.exists() {
+        Index::open_in_dir(&index_dir)?
     } else {
-        let index = Index::create_in_dir(&index_dir, build_schema(tokenizer_name))?;
-        (index.clone(), index.schema())
+        Index::create_in_dir(&index_dir, expected)?
     };
+    let schema = index.schema();
 
     register_custom_tokenizers(&index)?;
 
     let field = |name: &str| {
-        schema.get_field(name).map_err(|_| {
-            anyhow!(
-                "'{name}' field not found: the index in {dir_path} uses an older schema, \
-                 delete the directory to rebuild it"
-            )
-        })
+        schema
+            .get_field(name)
+            .map_err(|_| anyhow!("'{name}' field not found in the index in {dir_path}"))
     };
     let path_field = field("path")?;
     let uid_field = field("uid")?;
@@ -563,8 +588,13 @@ pub fn init_tantivy(dir_path: String, tokenizer_type: Option<String>) -> Result<
     let size_field = field("size")?;
     let artwork_base64_field = field("artwork_base64")?;
     let last_scanned_at_field = field("last_scanned_at")?;
+    let added_at_field = field("added_at")?;
 
-    let writer = index.writer(50_000_000)?; // 50MB heap
+    let writer: IndexWriter = index.writer(50_000_000)?; // 50MB heap
+    if rebuilt {
+        // Deletes the old segments (still listed in `.managed.json`).
+        writer.garbage_collect_files().wait()?;
+    }
 
     let reader = index
         .reader_builder()
@@ -590,6 +620,7 @@ pub fn init_tantivy(dir_path: String, tokenizer_type: Option<String>) -> Result<
         size_field,
         artwork_base64_field,
         last_scanned_at_field,
+        added_at_field,
     };
 
     *state_lock = Some(api);
@@ -1343,8 +1374,40 @@ pub fn delete_document_no_commit(path: String) -> Result<()> {
     Ok(())
 }
 
-/// [READ] A page of tracks ordered by `title_sort` or `artist_sort` (A→Z).
-pub fn list_documents(offset: usize, limit: usize, sort: SortOrder) -> Result<Vec<Document>> {
+/// Matches every track, or only those at `paths`.
+fn paths_query(api: &TantivyApi, paths: Option<Vec<String>>) -> Box<dyn Query> {
+    match paths {
+        None => Box::new(AllQuery),
+        Some(paths) => Box::new(TermSetQuery::new(
+            paths
+                .iter()
+                .map(|p| Term::from_field_text(api.path_field, p)),
+        )),
+    }
+}
+
+/// Addresses of the top docs of `collector`, in order.
+fn top_addresses<K>(
+    searcher: &Searcher,
+    query: &dyn Query,
+    collector: impl tantivy::collector::Collector<Fruit = Vec<(K, DocAddress)>>,
+) -> Result<Vec<DocAddress>> {
+    Ok(searcher
+        .search(query, &collector)?
+        .into_iter()
+        .map(|(_, address)| address)
+        .collect())
+}
+
+/// [READ] A page of tracks ordered by `sort`, A→Z / smallest first, or the
+/// reverse when `descending`. With `paths`, only the tracks at those paths.
+pub fn list_documents(
+    offset: usize,
+    limit: usize,
+    sort: SortOrder,
+    descending: bool,
+    paths: Option<Vec<String>>,
+) -> Result<Vec<Document>> {
     if limit == 0 {
         return Ok(Vec::new());
     }
@@ -1355,15 +1418,53 @@ pub fn list_documents(offset: usize, limit: usize, sort: SortOrder) -> Result<Ve
 
     api.reader.reload()?;
     let searcher = api.reader.searcher();
-    let sort_field = match sort {
-        SortOrder::Title => "title_sort",
-        SortOrder::Artist => "artist_sort",
+    let query = paths_query(api, paths);
+    let order = if descending { Order::Desc } else { Order::Asc };
+    let by_string = |field: &str, order: Order| (SortByString::for_field(field), order);
+    let by_u64 = |field: &str| (SortByStaticFastValue::<u64>::for_field(field), order);
+    let docs = TopDocs::with_limit(limit).and_offset(offset);
+    let addresses = match sort {
+        SortOrder::Title => top_addresses(
+            &searcher,
+            &query,
+            docs.order_by((
+                by_string("title_sort", order),
+                by_string("artist_sort", Order::Asc),
+            )),
+        )?,
+        SortOrder::Artist => top_addresses(
+            &searcher,
+            &query,
+            docs.order_by((
+                by_string("artist_sort", order),
+                by_string("title_sort", Order::Asc),
+            )),
+        )?,
+        SortOrder::DateAdded => top_addresses(
+            &searcher,
+            &query,
+            docs.order_by((by_u64("added_at"), by_string("title_sort", Order::Asc))),
+        )?,
+        SortOrder::Duration => top_addresses(
+            &searcher,
+            &query,
+            docs.order_by((by_u64("duration_ms"), by_string("title_sort", Order::Asc))),
+        )?,
     };
-    let collector = TopDocs::with_limit(limit)
-        .and_offset(offset)
-        .order_by_string_fast_field(sort_field, Order::Asc);
-    let top_docs = searcher.search(&AllQuery, &collector)?;
-    read_documents(&searcher, api, top_docs.into_iter().map(|(_, a)| a))
+    read_documents(&searcher, api, addresses)
+}
+
+/// [READ] Number of tracks, or of tracks at `paths`.
+pub fn count_documents(paths: Option<Vec<String>>) -> Result<u64> {
+    let state_lock = STATE.lock().unwrap();
+    let api = state_lock
+        .as_ref()
+        .ok_or_else(|| anyhow!("Tantivy not initialized"))?;
+
+    api.reader.reload()?;
+    let searcher = api.reader.searcher();
+    let query = paths_query(api, paths);
+    Ok(searcher.search(&query, &Count)? as u64)
 }
 
 /// [READ] The tracks at `paths`, in the same order. Unknown paths are skipped.
@@ -1613,6 +1714,7 @@ mod tests {
             // A large image: stored fine although it is not indexable.
             artwork_base64: Some("iVBORw0KGgo".repeat(10_000)),
             last_scanned_at: 1_800_000_000_000,
+            added_at: 1_700_000_000_000,
         }
     }
 
@@ -1678,14 +1780,14 @@ mod tests {
         assert_eq!(paths(&by_paths), ["/m/d.mp3", "/m/a.mp3"]);
 
         // Ordering by title_sort (case-insensitive) with offset/limit.
-        let page = list_documents(0, 10, SortOrder::Title).unwrap();
+        let page = list_documents(0, 10, SortOrder::Title, false, None).unwrap();
         assert_eq!(
             paths(&page),
             ["/m/a.mp3", "/m/b.mp3", "/m/c.mp3", "/m/d.mp3", "/m/e.mp3"]
         );
-        let page = list_documents(1, 2, SortOrder::Title).unwrap();
+        let page = list_documents(1, 2, SortOrder::Title, false, None).unwrap();
         assert_eq!(paths(&page), ["/m/b.mp3", "/m/c.mp3"]);
-        let by_artist = list_documents(0, 1, SortOrder::Artist).unwrap();
+        let by_artist = list_documents(0, 1, SortOrder::Artist, false, None).unwrap();
         assert_eq!(paths(&by_artist), ["/m/b.mp3"]);
 
         // Query parser over title/artist/album, with snippets.
@@ -1791,6 +1893,117 @@ mod tests {
         delete_all_documents().unwrap();
         assert_eq!(get_num_docs().unwrap(), 0);
         close_tantivy().unwrap();
+    }
+
+    #[test]
+    fn list_documents_sorts_and_filters() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        init_tantivy(dir.path().to_str().unwrap().into(), None).unwrap();
+        let mut docs = library();
+        // Library order: c, a, b, d, e.
+        for (doc, (added, duration)) in docs.iter_mut().zip([
+            (3, Some(300)),
+            (1, Some(100)),
+            (5, None),
+            (3, Some(200)),
+            (2, Some(200)),
+        ]) {
+            doc.added_at = added;
+            doc.duration_ms = duration;
+        }
+        // Two segments, so ordering is merged across them.
+        add_documents_batch(docs[..2].to_vec()).unwrap();
+        add_documents_batch(docs[2..].to_vec()).unwrap();
+
+        let list = |sort, descending, filter| {
+            let page = list_documents(0, 10, sort, descending, filter).unwrap();
+            paths(&page)
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            list(SortOrder::Title, true, None),
+            ["/m/e.mp3", "/m/d.mp3", "/m/c.mp3", "/m/b.mp3", "/m/a.mp3"]
+        );
+        // Ties (Queen) by title.
+        assert_eq!(
+            list(SortOrder::Artist, false, None),
+            ["/m/b.mp3", "/m/c.mp3", "/m/a.mp3", "/m/d.mp3", "/m/e.mp3"]
+        );
+        // Newest first; ties (3) by title.
+        assert_eq!(
+            list(SortOrder::DateAdded, true, None),
+            ["/m/b.mp3", "/m/c.mp3", "/m/d.mp3", "/m/e.mp3", "/m/a.mp3"]
+        );
+        // Unknown duration last both ways; ties (200) by title.
+        assert_eq!(
+            list(SortOrder::Duration, false, None),
+            ["/m/a.mp3", "/m/d.mp3", "/m/e.mp3", "/m/c.mp3", "/m/b.mp3"]
+        );
+        assert_eq!(
+            list(SortOrder::Duration, true, None),
+            ["/m/c.mp3", "/m/d.mp3", "/m/e.mp3", "/m/a.mp3", "/m/b.mp3"]
+        );
+
+        let favourites = Some(vec![
+            "/m/e.mp3".into(),
+            "/m/a.mp3".into(),
+            "/missing".into(),
+        ]);
+        assert_eq!(
+            list(SortOrder::Title, false, favourites.clone()),
+            ["/m/a.mp3", "/m/e.mp3"]
+        );
+        let page = list_documents(1, 5, SortOrder::Title, false, favourites.clone()).unwrap();
+        assert_eq!(paths(&page), ["/m/e.mp3"]);
+        assert_eq!(count_documents(favourites).unwrap(), 2);
+        assert_eq!(count_documents(Some(vec![])).unwrap(), 0);
+        assert_eq!(count_documents(None).unwrap(), 5);
+
+        // Round-trips through the fast field.
+        let c = get_document_by_path("/m/c.mp3".into()).unwrap().unwrap();
+        assert_eq!(c.added_at, 3);
+        close_tantivy().unwrap();
+    }
+
+    #[test]
+    fn older_schema_is_rebuilt() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let dir_path = dir.path().to_str().unwrap().to_string();
+        {
+            // The schema before `added_at`, with one track.
+            let mut b = Schema::builder();
+            let path = b.add_text_field("path", STRING | STORED | FAST);
+            let index = Index::create_in_dir(dir.path(), b.build()).unwrap();
+            let mut writer: IndexWriter = index.writer(15_000_000).unwrap();
+            writer
+                .add_document(tantivy::doc!(path => "/m/old.mp3"))
+                .unwrap();
+            writer.commit().unwrap();
+        }
+        std::fs::write(dir.path().join("keep.lock"), b"").unwrap();
+        let old_files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n.to_string_lossy().ends_with(".store"))
+            .collect();
+        assert!(!old_files.is_empty());
+
+        init_tantivy(dir_path.clone(), None).unwrap();
+        assert_eq!(get_num_docs().unwrap(), 0);
+        add_document(track("/m/a.mp3", "A", "B", None)).unwrap();
+        close_tantivy().unwrap();
+
+        init_tantivy(dir_path, None).unwrap();
+        assert_eq!(get_num_docs().unwrap(), 1);
+        close_tantivy().unwrap();
+        for name in old_files {
+            assert!(!dir.path().join(name).exists());
+        }
+        assert!(dir.path().join("keep.lock").exists());
     }
 
     #[test]

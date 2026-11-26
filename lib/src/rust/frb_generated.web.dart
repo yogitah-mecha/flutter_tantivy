@@ -95,6 +95,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 
 @protected BigInt? dco_decode_opt_box_autoadd_usize(dynamic raw);
 
+@protected List<String>? dco_decode_opt_list_String(dynamic raw);
+
 @protected List<TextRange>? dco_decode_opt_list_text_range(dynamic raw);
 
 @protected ScanState dco_decode_scan_state(dynamic raw);
@@ -187,6 +189,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 
 @protected BigInt? sse_decode_opt_box_autoadd_usize(SseDeserializer deserializer);
 
+@protected List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
 @protected List<TextRange>? sse_decode_opt_list_text_range(SseDeserializer deserializer);
 
 @protected ScanState sse_decode_scan_state(SseDeserializer deserializer);
@@ -278,6 +282,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 @protected void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
 
 @protected void sse_encode_opt_box_autoadd_usize(BigInt? self, SseSerializer serializer);
+
+@protected void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
 @protected void sse_encode_opt_list_text_range(List<TextRange>? self, SseSerializer serializer);
 

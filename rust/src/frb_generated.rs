@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -667244317;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 159048969;
 
 // Section: executor
 
@@ -211,6 +211,41 @@ fn wire__crate__api__tantivy_api__commit_impl(
                     std::result::Result::Ok(output_ok)
                 })(),
             )
+        },
+    )
+}
+fn wire__crate__api__tantivy_api__count_documents_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "count_documents",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_paths = <Option<Vec<String>>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || {
+                        let output_ok = crate::api::tantivy_api::count_documents(api_paths)?;
+                        std::result::Result::Ok(output_ok)
+                    })(),
+                )
+            }
         },
     )
 }
@@ -711,12 +746,18 @@ fn wire__crate__api__tantivy_api__list_documents_impl(
             let api_offset = <usize>::sse_decode(&mut deserializer);
             let api_limit = <usize>::sse_decode(&mut deserializer);
             let api_sort = <crate::api::tantivy_api::SortOrder>::sse_decode(&mut deserializer);
+            let api_descending = <bool>::sse_decode(&mut deserializer);
+            let api_paths = <Option<Vec<String>>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || {
                         let output_ok = crate::api::tantivy_api::list_documents(
-                            api_offset, api_limit, api_sort,
+                            api_offset,
+                            api_limit,
+                            api_sort,
+                            api_descending,
+                            api_paths,
                         )?;
                         std::result::Result::Ok(output_ok)
                     })(),
@@ -1243,6 +1284,7 @@ impl SseDecode for crate::api::tantivy_api::Document {
         let mut var_size = <u64>::sse_decode(deserializer);
         let mut var_artworkBase64 = <Option<String>>::sse_decode(deserializer);
         let mut var_lastScannedAt = <u64>::sse_decode(deserializer);
+        let mut var_addedAt = <u64>::sse_decode(deserializer);
         return crate::api::tantivy_api::Document {
             path: var_path,
             uid: var_uid,
@@ -1254,6 +1296,7 @@ impl SseDecode for crate::api::tantivy_api::Document {
             size: var_size,
             artwork_base64: var_artworkBase64,
             last_scanned_at: var_lastScannedAt,
+            added_at: var_addedAt,
         };
     }
 }
@@ -1526,6 +1569,17 @@ impl SseDecode for Option<usize> {
     }
 }
 
+impl SseDecode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<String>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<crate::api::tantivy_api::TextRange>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1599,6 +1653,8 @@ impl SseDecode for crate::api::tantivy_api::SortOrder {
         return match inner {
             0 => crate::api::tantivy_api::SortOrder::Title,
             1 => crate::api::tantivy_api::SortOrder::Artist,
+            2 => crate::api::tantivy_api::SortOrder::DateAdded,
+            3 => crate::api::tantivy_api::SortOrder::Duration,
             _ => unreachable!("Invalid variant for SortOrder: {}", inner),
         };
     }
@@ -1683,90 +1739,91 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        6 => wire__crate__api__tantivy_api__delete_all_documents_impl(
+        6 => wire__crate__api__tantivy_api__count_documents_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__tantivy_api__delete_all_documents_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        7 => wire__crate__api__tantivy_api__delete_document_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__tantivy_api__delete_document_no_commit_impl(
+        8 => wire__crate__api__tantivy_api__delete_document_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__tantivy_api__delete_document_no_commit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        9 => wire__crate__api__tantivy_api__delete_documents_batch_impl(
+        10 => wire__crate__api__tantivy_api__delete_documents_batch_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        11 => wire__crate__api__tantivy_api__get_documents_by_paths_impl(
+        12 => wire__crate__api__tantivy_api__get_documents_by_paths_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        14 => {
+        15 => {
             wire__crate__api__tantivy_api__get_scan_states_impl(port, ptr, rust_vec_len, data_len)
         }
-        16 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__tantivy_api__list_album_documents_impl(
+        17 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__tantivy_api__list_album_documents_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        19 => wire__crate__api__tantivy_api__list_albums_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__tantivy_api__list_documents_impl(port, ptr, rust_vec_len, data_len),
-        22 => {
+        20 => wire__crate__api__tantivy_api__list_albums_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__tantivy_api__list_documents_impl(port, ptr, rust_vec_len, data_len),
+        23 => {
             wire__crate__api__tantivy_api__search_documents_impl(port, ptr, rust_vec_len, data_len)
         }
-        23 => wire__crate__api__tantivy_api__search_documents_exists_impl(
+        24 => wire__crate__api__tantivy_api__search_documents_exists_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__tantivy_api__search_documents_fuzzy_impl(
+        25 => wire__crate__api__tantivy_api__search_documents_fuzzy_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__api__tantivy_api__search_documents_lenient_impl(
+        26 => wire__crate__api__tantivy_api__search_documents_lenient_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => wire__crate__api__tantivy_api__search_documents_prefix_impl(
+        27 => wire__crate__api__tantivy_api__search_documents_prefix_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__tantivy_api__search_documents_regex_impl(
+        28 => wire__crate__api__tantivy_api__search_documents_regex_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__tantivy_api__search_documents_regex_phrase_impl(
+        29 => wire__crate__api__tantivy_api__search_documents_regex_phrase_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__tantivy_api__search_similar_documents_impl(
+        30 => wire__crate__api__tantivy_api__search_similar_documents_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__tantivy_api__suggest_terms_impl(port, ptr, rust_vec_len, data_len),
-        31 => {
+        31 => wire__crate__api__tantivy_api__suggest_terms_impl(port, ptr, rust_vec_len, data_len),
+        32 => {
             wire__crate__api__tantivy_api__update_document_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -1783,14 +1840,14 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         4 => wire__crate__api__tantivy_api__close_tantivy_impl(ptr, rust_vec_len, data_len),
         5 => wire__crate__api__tantivy_api__commit_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__tantivy_api__get_document_by_path_impl(ptr, rust_vec_len, data_len),
-        12 => {
+        11 => wire__crate__api__tantivy_api__get_document_by_path_impl(ptr, rust_vec_len, data_len),
+        13 => {
             wire__crate__api__tantivy_api__get_index_space_usage_impl(ptr, rust_vec_len, data_len)
         }
-        13 => wire__crate__api__tantivy_api__get_num_docs_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__tantivy_api__init_tantivy_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__tantivy_api__list_index_segment_files_impl(
+        14 => wire__crate__api__tantivy_api__get_num_docs_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__tantivy_api__init_tantivy_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__tantivy_api__list_index_segment_files_impl(
             ptr,
             rust_vec_len,
             data_len,
@@ -1837,6 +1894,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::tantivy_api::Document {
             self.size.into_into_dart().into_dart(),
             self.artwork_base64.into_into_dart().into_dart(),
             self.last_scanned_at.into_into_dart().into_dart(),
+            self.added_at.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1979,6 +2037,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::tantivy_api::SortOrder {
         match self {
             Self::Title => 0.into_dart(),
             Self::Artist => 1.into_dart(),
+            Self::DateAdded => 2.into_dart(),
+            Self::Duration => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2080,6 +2140,7 @@ impl SseEncode for crate::api::tantivy_api::Document {
         <u64>::sse_encode(self.size, serializer);
         <Option<String>>::sse_encode(self.artwork_base64, serializer);
         <u64>::sse_encode(self.last_scanned_at, serializer);
+        <u64>::sse_encode(self.added_at, serializer);
     }
 }
 
@@ -2292,6 +2353,16 @@ impl SseEncode for Option<usize> {
     }
 }
 
+impl SseEncode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<String>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<Vec<crate::api::tantivy_api::TextRange>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2343,6 +2414,8 @@ impl SseEncode for crate::api::tantivy_api::SortOrder {
             match self {
                 crate::api::tantivy_api::SortOrder::Title => 0,
                 crate::api::tantivy_api::SortOrder::Artist => 1,
+                crate::api::tantivy_api::SortOrder::DateAdded => 2,
+                crate::api::tantivy_api::SortOrder::Duration => 3,
                 _ => {
                     unimplemented!("");
                 }
