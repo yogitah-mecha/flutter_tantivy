@@ -70,7 +70,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
                   String get codegenVersion => '2.13.0';
 
                   @override
-                  int get rustContentHash => 159048969;
+                  int get rustContentHash => -1302865008;
 
                   static const kDefaultExternalLibraryLoaderConfig = ExternalLibraryLoaderConfig(
                     stem: 'flutter_tantivy',
@@ -125,6 +125,8 @@ Future<List<AlbumInfo>> crateApiTantivyApiListAlbums();
 Future<List<Document>> crateApiTantivyApiListDocuments({String? afterPath , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths });
 
 List<String> crateApiTantivyApiListIndexSegmentFiles();
+
+Future<List<String>> crateApiTantivyApiListPaths({required SortOrder sort , required bool descending });
 
 Future<SearchResponse> crateApiTantivyApiSearchDocuments({required String query , required BigInt topK , BigInt? offset , bool? enableSnippet });
 
@@ -714,6 +716,32 @@ sse_encode_opt_list_String(paths, serializer);
         );
         
 
+@override Future<List<String>> crateApiTantivyApiListPaths({required SortOrder sort , required bool descending })  { return handler.executeNormal(NormalTask(
+            callFfi: (port_) {
+              
+            final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_sort_order(sort, serializer);
+sse_encode_bool(descending, serializer);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23, port: port_);
+            
+            },
+            codec: 
+        SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        )
+        ,
+            constMeta: kCrateApiTantivyApiListPathsConstMeta,
+            argValues: [sort, descending],
+            apiImpl: this,
+        )); }
+
+
+        TaskConstMeta get kCrateApiTantivyApiListPathsConstMeta => const TaskConstMeta(
+            debugName: "list_paths",
+            argNames: ["sort", "descending"],
+        );
+        
+
 @override Future<SearchResponse> crateApiTantivyApiSearchDocuments({required String query , required BigInt topK , BigInt? offset , bool? enableSnippet })  { return handler.executeNormal(NormalTask(
             callFfi: (port_) {
               
@@ -721,7 +749,7 @@ sse_encode_opt_list_String(paths, serializer);
 sse_encode_usize(topK, serializer);
 sse_encode_opt_box_autoadd_usize(offset, serializer);
 sse_encode_opt_box_autoadd_bool(enableSnippet, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24, port: port_);
             
             },
             codec: 
@@ -748,7 +776,7 @@ sse_encode_opt_box_autoadd_bool(enableSnippet, serializer);
             final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_String(fieldName, serializer);
 sse_encode_usize(topK, serializer);
 sse_encode_opt_box_autoadd_usize(offset, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25, port: port_);
             
             },
             codec: 
@@ -779,7 +807,7 @@ sse_encode_opt_box_autoadd_bool(prefix, serializer);
 sse_encode_usize(topK, serializer);
 sse_encode_opt_box_autoadd_usize(offset, serializer);
 sse_encode_opt_box_autoadd_bool(enableSnippet, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26, port: port_);
             
             },
             codec: 
@@ -809,7 +837,7 @@ sse_encode_opt_box_autoadd_usize(offset, serializer);
 sse_encode_opt_box_autoadd_bool(enableSnippet, serializer);
 sse_encode_opt_box_autoadd_bool(conjunctionByDefault, serializer);
 sse_encode_opt_box_autoadd_f_32(titleBoost, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27, port: port_);
             
             },
             codec: 
@@ -835,7 +863,7 @@ sse_encode_opt_box_autoadd_f_32(titleBoost, serializer);
               
             final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_String(query, serializer);
 sse_encode_usize(topK, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28, port: port_);
             
             },
             codec: 
@@ -863,7 +891,7 @@ sse_encode_usize(topK, serializer);
 sse_encode_usize(topK, serializer);
 sse_encode_opt_box_autoadd_usize(offset, serializer);
 sse_encode_opt_box_autoadd_bool(enableSnippet, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29, port: port_);
             
             },
             codec: 
@@ -893,7 +921,7 @@ sse_encode_opt_box_autoadd_u_32(maxExpansions, serializer);
 sse_encode_usize(topK, serializer);
 sse_encode_opt_box_autoadd_usize(offset, serializer);
 sse_encode_opt_box_autoadd_bool(enableSnippet, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30, port: port_);
             
             },
             codec: 
@@ -925,7 +953,7 @@ sse_encode_opt_box_autoadd_usize(minTermFrequency, serializer);
 sse_encode_opt_box_autoadd_usize(minWordLength, serializer);
 sse_encode_opt_box_autoadd_usize(maxWordLength, serializer);
 sse_encode_opt_box_autoadd_f_32(boostFactor, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31, port: port_);
             
             },
             codec: 
@@ -952,7 +980,7 @@ sse_encode_opt_box_autoadd_f_32(boostFactor, serializer);
             final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_String(prefix, serializer);
 sse_encode_opt_box_autoadd_usize(limit, serializer);
 sse_encode_opt_box_autoadd_bool(includeTitle, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32, port: port_);
             
             },
             codec: 
@@ -977,7 +1005,7 @@ sse_encode_opt_box_autoadd_bool(includeTitle, serializer);
             callFfi: (port_) {
               
             final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_box_autoadd_document(doc, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 33, port: port_);
             
             },
             codec: 

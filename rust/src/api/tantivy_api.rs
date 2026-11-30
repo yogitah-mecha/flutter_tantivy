@@ -1576,27 +1576,148 @@ pub fn list_documents(
         clauses.push((Occur::Must, after_query(&keys, &values)));
     }
     let query = BooleanQuery::new(clauses);
+    let addresses = sorted_addresses(&searcher, &query, sort, &keys, limit)?;
+    read_documents(&searcher, api, addresses)
+}
 
+/// Addresses of up to `limit` tracks matching `query`, in the order of
+/// `keys` (from [sort_keys] for `sort`).
+fn sorted_addresses(
+    searcher: &Searcher,
+    query: &dyn Query,
+    sort: SortOrder,
+    keys: &[SortKey],
+    limit: usize,
+) -> Result<Vec<DocAddress>> {
     let by_string = |key: &SortKey| (SortByString::for_field(key.name), key.order);
     let by_u64 = |key: &SortKey| (SortByStaticFastValue::<u64>::for_field(key.name), key.order);
     let docs = TopDocs::with_limit(limit);
-    let addresses = match sort {
+    match sort {
         SortOrder::Title | SortOrder::Artist => top_addresses(
-            &searcher,
-            &query,
+            searcher,
+            query,
             docs.order_by((
                 by_string(&keys[0]),
                 by_string(&keys[1]),
                 by_string(&keys[2]),
             )),
-        )?,
+        ),
         SortOrder::DateAdded | SortOrder::Duration => top_addresses(
-            &searcher,
-            &query,
+            searcher,
+            query,
             docs.order_by((by_u64(&keys[0]), by_string(&keys[1]))),
-        )?,
+        ),
+    }
+}
+
+/// [READ] The path of every track, in the order of [list_documents] for
+/// `sort` and `descending`. Read from fast fields only (no stored documents,
+/// so no artwork, are loaded) and sorted here, which is much cheaper than
+/// collecting the whole library with [TopDocs]: fit for the whole library.
+pub fn list_paths(sort: SortOrder, descending: bool) -> Result<Vec<String>> {
+    let state_lock = STATE.lock().unwrap();
+    let api = state_lock
+        .as_ref()
+        .ok_or_else(|| anyhow!("Tantivy not initialized"))?;
+
+    api.reader.reload()?;
+    let searcher = api.reader.searcher();
+    let order = if descending { Order::Desc } else { Order::Asc };
+    let keys = sort_keys(api, sort, order);
+
+    // One row per track: its key values (the last key is the path).
+    let mut rows: Vec<Vec<KeyValue>> = Vec::with_capacity(searcher.num_docs() as usize);
+    for segment in searcher.segment_readers() {
+        let fast = segment.fast_fields();
+        // A text column with its terms read in one pass (by ordinal):
+        // looking each up with `ord_to_str` costs far more.
+        enum Column {
+            Text(tantivy::columnar::StrColumn, Vec<String>),
+            Number(tantivy::columnar::Column<u64>),
+            Missing,
+        }
+        let mut columns = Vec::with_capacity(keys.len());
+        for key in &keys {
+            columns.push(if key.is_text {
+                match fast.str(key.name)? {
+                    Some(column) => {
+                        let mut terms = Vec::with_capacity(column.num_terms());
+                        let mut stream = column.dictionary().stream()?;
+                        while stream.advance() {
+                            terms.push(String::from_utf8_lossy(stream.key()).into_owned());
+                        }
+                        Column::Text(column, terms)
+                    }
+                    None => Column::Missing,
+                }
+            } else {
+                match fast.u64(key.name) {
+                    Ok(column) => Column::Number(column),
+                    Err(_) => Column::Missing,
+                }
+            });
+        }
+        for doc_id in segment.doc_ids_alive() {
+            let row = keys
+                .iter()
+                .zip(&columns)
+                .map(|(key, column)| match column {
+                    Column::Text(column, terms) => KeyValue::Text(
+                        column
+                            .term_ords(doc_id)
+                            .next()
+                            .and_then(|ord| terms.get(ord as usize).cloned()),
+                    ),
+                    Column::Number(column) => KeyValue::Number(column.first(doc_id)),
+                    Column::Missing if key.is_text => KeyValue::Text(None),
+                    Column::Missing => KeyValue::Number(None),
+                })
+                .collect();
+            rows.push(row);
+        }
+    }
+
+    rows.sort_by(|a, b| {
+        for ((key, a), b) in keys.iter().zip(a).zip(b) {
+            let ordering = compare_key(key, a, b);
+            if ordering != std::cmp::Ordering::Equal {
+                return ordering;
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| match row.into_iter().last() {
+            Some(KeyValue::Text(Some(path))) => Some(path),
+            _ => None,
+        })
+        .collect())
+}
+
+/// Compares two values of `key` in its order; a missing value comes last
+/// in both directions, as with [list_documents].
+fn compare_key(key: &SortKey, a: &KeyValue, b: &KeyValue) -> std::cmp::Ordering {
+    use std::cmp::Ordering::{Greater, Less};
+    let ordering = match (a, b) {
+        (KeyValue::Text(a), KeyValue::Text(b)) => match (a, b) {
+            (Some(a), Some(b)) => a.as_bytes().cmp(b.as_bytes()),
+            (Some(_), None) => return Less,
+            (None, Some(_)) => return Greater,
+            (None, None) => return std::cmp::Ordering::Equal,
+        },
+        (KeyValue::Number(a), KeyValue::Number(b)) => match (a, b) {
+            (Some(a), Some(b)) => a.cmp(b),
+            (Some(_), None) => return Less,
+            (None, Some(_)) => return Greater,
+            (None, None) => return std::cmp::Ordering::Equal,
+        },
+        _ => std::cmp::Ordering::Equal,
     };
-    read_documents(&searcher, api, addresses)
+    match key.order {
+        Order::Asc => ordering,
+        Order::Desc => ordering.reverse(),
+    }
 }
 
 /// [READ] Number of tracks, or of tracks at `paths`.
@@ -2173,9 +2294,26 @@ mod tests {
                     paths(&all),
                     "{sort:?} descending={descending}"
                 );
+                assert_eq!(
+                    list_paths(sort, descending).unwrap(),
+                    paths(&all),
+                    "list_paths {sort:?} descending={descending}"
+                );
             }
         }
         assert!(list_documents(Some("/missing".into()), 4, SortOrder::Title, false, None).is_err());
+        close_tantivy().unwrap();
+    }
+
+    #[test]
+    fn list_paths_of_an_empty_index() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        init_tantivy(dir.path().to_str().unwrap().into(), None).unwrap();
+        assert!(list_paths(SortOrder::Title, false).unwrap().is_empty());
+        add_document(track("/m/a.mp3", "A", "B", None)).unwrap();
+        delete_document("/m/a.mp3".into()).unwrap();
+        assert!(list_paths(SortOrder::Duration, true).unwrap().is_empty());
         close_tantivy().unwrap();
     }
 

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 
-            // These functions are ignored because they are not marked as `pub`: `after_query`, `album_facet`, `build_schema`, `collect_search_results`, `compute_fragment_range`, `key_after`, `key_equal`, `key_term`, `key_values`, `missing`, `paths_query`, `preprocess_exists_query_syntax`, `read_document`, `read_documents`, `regex_escape`, `register_custom_tokenizers`, `resolve_tokenizer_name`, `sort_key`, `sort_keys`, `text_fields`, `to_tantivy_doc`, `top_addresses`
+            // These functions are ignored because they are not marked as `pub`: `after_query`, `album_facet`, `build_schema`, `collect_search_results`, `compare_key`, `compute_fragment_range`, `key_after`, `key_equal`, `key_term`, `key_values`, `missing`, `paths_query`, `preprocess_exists_query_syntax`, `read_document`, `read_documents`, `regex_escape`, `register_custom_tokenizers`, `resolve_tokenizer_name`, `sort_key`, `sort_keys`, `sorted_addresses`, `text_fields`, `to_tantivy_doc`, `top_addresses`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `KeyValue`, `SortKey`, `TantivyApi`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -90,6 +90,12 @@ Future<void>  deleteDocumentNoCommit({required String path }) => RustLib.instanc
 /// (none for the first page), so every page costs about the same. With
 /// `paths`, only the tracks at those paths.
 Future<List<Document>>  listDocuments({String? afterPath , required BigInt limit , required SortOrder sort , required bool descending , List<String>? paths }) => RustLib.instance.api.crateApiTantivyApiListDocuments(afterPath: afterPath, limit: limit, sort: sort, descending: descending, paths: paths);
+
+/// [READ] The path of every track, in the order of [list_documents] for
+/// `sort` and `descending`. Read from fast fields only (no stored documents,
+/// so no artwork, are loaded) and sorted here, which is much cheaper than
+/// collecting the whole library with [TopDocs]: fit for the whole library.
+Future<List<String>>  listPaths({required SortOrder sort , required bool descending }) => RustLib.instance.api.crateApiTantivyApiListPaths(sort: sort, descending: descending);
 
 /// [READ] Number of tracks, or of tracks at `paths`.
 Future<BigInt>  countDocuments({List<String>? paths }) => RustLib.instance.api.crateApiTantivyApiCountDocuments(paths: paths);
